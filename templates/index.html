@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Encoding Tracker — Periodical Literature 2022</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+    }
+
+    .clamp3 {
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .lbl {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: .07em;
+      font-weight: 600;
+      color: #6b7280;
+    }
+
+    .sys {
+      font-size: 10px;
+      color: #9ca3af;
+      font-weight: 400;
+      text-transform: none;
+      letter-spacing: 0;
+      margin-left: 4px;
+    }
+
+    .drag-img {
+      cursor: grab;
+      border-radius: 4px;
+      border: 1.5px dashed transparent;
+      transition: border-color .15s;
+    }
+
+    .drag-img:hover {
+      border-color: #6b7280;
+    }
+  </style>
+</head>
+
+<body class="bg-gray-50 text-gray-800 text-sm min-h-screen">
+
+  <!-- HEADER -->
+  <div class="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-40">
+    <div class="max-w-2xl mx-auto flex items-center justify-between gap-4 flex-wrap">
+      <div>
+        <div class="font-semibold text-base text-gray-900">Periodical Literature 2022</div>
+        <div class="text-xs text-gray-400 mt-0.5">Encoding Tracker · {{ total }} entries</div>
+      </div>
+      <div class="flex gap-4 text-xs text-gray-500">
+        <span>Done: <strong id="h-done" class="text-gray-900">{{ done }}</strong></span>
+        <span>Remaining: <strong id="h-rem" class="text-gray-900">{{ remaining }}</strong></span>
+      </div>
+    </div>
+    <!-- progress -->
+    <div class="max-w-2xl mx-auto mt-3">
+      <div class="h-1 bg-gray-100 rounded-full overflow-hidden">
+        <div id="progress-bar" class="h-full bg-gray-400 transition-all duration-500" style="width:{{ pct }}%"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FILTERS -->
+  <div class="bg-white border-b border-gray-200 px-6 py-3">
+    <div class="max-w-2xl mx-auto flex items-center gap-3 flex-wrap">
+      <div class="flex gap-1" id="tabs">
+        <button data-tab="all" class="tab px-3 py-1.5 rounded text-xs font-medium bg-gray-900 text-white">All</button>
+        <button data-tab="pending"
+          class="tab px-3 py-1.5 rounded text-xs font-medium text-gray-500 hover:bg-gray-100">Pending</button>
+        <button data-tab="done"
+          class="tab px-3 py-1.5 rounded text-xs font-medium text-gray-500 hover:bg-gray-100">Done</button>
+      </div>
+      <input id="search" type="text" placeholder="Search…"
+        class="ml-auto border border-gray-300 rounded px-3 py-1.5 text-xs w-48 focus:outline-none focus:ring-1 focus:ring-gray-400" />
+    </div>
+  </div>
+
+  <!-- MAIN -->
+  <div class="max-w-2xl mx-auto px-4 py-5">
+    <div id="count-bar" class="text-xs text-gray-400 mb-3"></div>
+    <div id="cards" class="flex flex-col gap-3"></div>
+    <div id="pag" class="flex gap-2 mt-6 flex-wrap items-center"></div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast"
+    class="fixed bottom-5 right-5 bg-gray-800 text-white text-xs px-3 py-2 rounded opacity-0 transition-opacity pointer-events-none z-50">
+    Copied</div>
+
+  <script>
+    const PER = 20;
+    let st = {tab: 'all', page: 1, search: ''};
+    const VALS = {};
+
+    // ── api ───────────────────────────────────────────────────────────────────────
+    async function api(method, path, body) {
+      const opts = {method};
+      if (body instanceof FormData) opts.body = body;
+      else if (body) {opts.headers = {'Content-Type': 'application/json'}; opts.body = JSON.stringify(body);}
+      return (await fetch(path, opts)).json();
+    }
+    function fd(k, v) {const f = new FormData(); f.append(k, v); return f;}
+
+    async function refreshStats() {
+      const s = await api('GET', '/api/stats');
+      document.getElementById('h-done').textContent = s.done;
+      document.getElementById('h-rem').textContent = s.remaining;
+      document.getElementById('progress-bar').style.width = (s.done / s.total * 100).toFixed(1) + '%';
+    }
+
+    function toast() {
+      const t = document.getElementById('toast');
+      t.classList.remove('opacity-0'); t.classList.add('opacity-100');
+      setTimeout(() => {t.classList.remove('opacity-100'); t.classList.add('opacity-0');}, 1400);
+    }
+
+    function esc(s) {
+      return (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function copyVal(vid, btn) {
+      navigator.clipboard.writeText(VALS[vid] || '').then(() => {
+        if (btn) {const o = btn.textContent; btn.textContent = '✓'; setTimeout(() => btn.textContent = o, 1200);}
+        toast();
+      });
+    }
+
+    function copyAllText(e) {
+      const lines = [
+        `author: ${e.newspaper}`,
+        `title: ${e.subject}`,
+        `publisher: ${e.writer}`,
+        `year: ${e.date}`,
+        `subject: ${e.article_title}`,
+        `pages: ${e.pages}`,
+        ...(e.content || []).map((c, i) => `${i === 0 ? 'summary' : 'description'}: ${c}`)
+      ];
+      return lines.filter(l => !l.endsWith(': ')).join('\n\n');
+    }
+
+    // ── field row ─────────────────────────────────────────────────────────────────
+    function fieldRow(label, sysField, value) {
+      if (!value) return '';
+      const isLong = value.length > 280;
+      const fid = 'fv-' + Math.random().toString(36).slice(2);
+      const vid = 'v-' + Math.random().toString(36).slice(2);
+      VALS[vid] = value;
+      return `
+    <div class="flex gap-3 items-start py-2.5 border-b border-gray-100 last:border-0">
+      <div class="flex-1 min-w-0">
+        <div class="lbl">${label}<span class="sys">→ ${sysField}</span></div>
+        <div id="${fid}" class="mt-1 text-gray-800 leading-relaxed ${isLong ? 'clamp3' : ''}"
+             style="white-space:pre-wrap;word-break:break-word">${esc(value)}</div>
+        ${isLong ? `<button onclick="toggleExp('${fid}',this)"
+          class="text-[10px] text-gray-400 hover:text-gray-600 underline mt-0.5">more ▾</button>` : ''}
+      </div>
+      <button onclick="copyVal('${vid}',this)"
+        class="shrink-0 text-[10px] text-gray-400 hover:text-gray-700 border border-gray-200
+               hover:border-gray-400 rounded px-2 py-0.5 bg-white transition-colors mt-5">Copy</button>
+    </div>`;
+    }
+
+    function toggleExp(id, btn) {
+      const el = document.getElementById(id);
+      el.classList.toggle('clamp3');
+      btn.textContent = el.classList.contains('clamp3') ? 'more ▾' : 'less ▴';
+    }
+
+    function onDragStart(e, imgUrl, filename) {
+      e.dataTransfer.effectAllowed = 'copy';
+      const mime = imgUrl.endsWith('.png') ? 'image/png' : 'image/jpeg';
+      e.dataTransfer.setData('DownloadURL', `${mime}:${filename}:${location.origin}${imgUrl}`);
+      e.dataTransfer.setData('text/uri-list', location.origin + imgUrl);
+      e.dataTransfer.setData('text/plain', location.origin + imgUrl);
+    }
+
+    // ── render card ───────────────────────────────────────────────────────────────
+    function renderCard(e) {
+      const cardBg = e.done ? 'bg-white border-gray-200 opacity-60' : 'bg-white border-gray-200';
+
+      // Col B — Author (newspaper logo + text input)
+      const logoHtml = e.logo_file
+        ? `<img src="/static/logos/${e.logo_file}" alt="logo" class="h-6 max-w-[90px] object-contain" />`
+        : '';
+
+      // Col C — Article image (draggable)
+      const col2Html = e.col2_img ? `
+    <div class="py-2.5 border-b border-gray-100">
+      <div class="lbl mb-1.5">Image<span class="sys">→ image · drag to upload field</span></div>
+      <img src="/static/col_images/${e.col2_img}"
+           draggable="true"
+           ondragstart="onDragStart(event,'/static/col_images/${e.col2_img}','${e.col2_img}')"
+           class="drag-img max-h-24 max-w-[180px] object-contain" />
+    </div>` : '';
+
+      // Copy-all key
+      const caKey = 'all-' + e.id;
+      VALS[caKey] = copyAllText(e);
+
+      // Newspaper input vid for copy button
+      const npVid = 'np-val-' + e.id;
+      VALS[npVid] = e.newspaper;
+
+      const html = `
+  <div class="border rounded-lg overflow-hidden ${cardBg}" id="card-${e.id}">
+
+    <!-- Card top: entry number + subject -->
+    <div class="px-4 pt-3 pb-2 border-b border-gray-100 flex items-start gap-2">
+      <span class="text-[10px] text-gray-400 font-mono mt-0.5 shrink-0">#${String(e.id + 1).padStart(3, '0')}</span>
+      <span class="font-semibold text-gray-900 text-xs uppercase tracking-wide leading-snug">${esc(e.subject)}</span>
+    </div>
+
+    <!-- Fields in specified order -->
+    <div class="px-4">
+
+      <!-- 1. Col B = Author (newspaper) -->
+      <div class="flex gap-3 items-start py-2.5 border-b border-gray-100">
+        <div class="flex-1 min-w-0">
+          <div class="lbl">Author<span class="sys">→ author · Col B</span>
+            ${e.logo_hash ? `<span class="text-[10px] text-amber-500 font-normal ml-1">fills all matching on Enter</span>` : ''}
+          </div>
+          <div class="flex gap-2 items-center mt-1">
+            ${logoHtml}
+            <input type="text" id="np-${e.id}" value="${esc(e.newspaper)}"
+              placeholder="Type name, press Enter…"
+              data-hash="${e.logo_hash || ''}"
+              onkeydown="if(event.key==='Enter'){event.preventDefault();saveNewspaper(${e.id},this)}"
+              onblur="saveNewspaper(${e.id},this)"
+              oninput="VALS['np-val-${e.id}']=this.value"
+              class="flex-1 border border-gray-200 rounded px-2 py-1 text-xs
+                     focus:outline-none focus:ring-1 focus:ring-gray-400 bg-white" />
+          </div>
+        </div>
+        <button onclick="copyVal('np-val-${e.id}',this)"
+          class="shrink-0 text-[10px] text-gray-400 hover:text-gray-700 border border-gray-200
+                 hover:border-gray-400 rounded px-2 py-0.5 bg-white transition-colors mt-5">Copy</button>
+      </div>
+
+      <!-- 2. Col A = Title (subject heading already shown above, still copyable) -->
+      ${fieldRow('Title', 'title · Col A', e.subject)}
+
+      <!-- 3. Publisher from Col E -->
+      ${fieldRow('Publisher', 'publisher · Col E', e.writer)}
+
+      <!-- 4. Year -->
+      ${fieldRow('Year', 'year · Col E', e.date)}
+
+      <!-- 5. Subject = article title (Col D) -->
+      ${fieldRow('Subject', 'subject · Col D', e.article_title)}
+
+      <!-- 6. Pages -->
+      ${fieldRow('Pages', 'pages · Col E', e.pages)}
+
+      <!-- 7. Summary (Col G = content[0]) -->
+      ${fieldRow('Summary', 'summary · Col F', (e.content || [])[0] || '')}
+
+      <!-- 8. Description (Col F = content[1]) -->
+      ${fieldRow('Description', 'description · Col G', (e.content || [])[1] || '')}
+
+      <!-- 9. Image (Col C) -->
+      ${col2Html}
+
+    </div>
+
+    <!-- Footer: Copy All + Mark Done -->
+    <div class="px-4 py-3 border-t border-gray-100 flex items-center justify-between gap-3 bg-gray-50">
+      <button onclick="copyVal('all-${e.id}')"
+        class="text-xs text-gray-500 hover:text-gray-800 border border-gray-200 hover:border-gray-400
+               rounded px-3 py-1.5 bg-white transition-colors">
+        Copy All Fields
+      </button>
+      <button onclick="toggleDone(${e.id})"
+        class="text-xs font-medium px-4 py-1.5 rounded border transition-colors
+               ${e.done
+          ? 'bg-white border-gray-300 text-gray-400 hover:border-gray-400 hover:text-gray-600'
+          : 'bg-gray-900 border-gray-900 text-white hover:bg-gray-700'}">
+        ${e.done ? '✓ Done — undo' : 'Mark as Done'}
+      </button>
+    </div>
+
+  </div>`;
+
+      return html;
+    }
+
+    // ── actions ───────────────────────────────────────────────────────────────────
+    async function toggleDone(id) {
+      await api('POST', `/api/entry/${id}/done`);
+      refreshStats(); load();
+    }
+
+    async function saveNewspaper(id, input) {
+      const name = input.value.trim();
+      const hash = input.dataset.hash;
+      if (!name) return;
+      if (hash) {
+        await api('POST', `/api/logo/${hash}/name`, fd('name', name));
+        load();
+      } else {
+        await api('POST', `/api/entry/${id}/newspaper`, fd('name', name));
+      }
+    }
+
+    // ── load & paginate ───────────────────────────────────────────────────────────
+    async function load() {
+      const params = new URLSearchParams({tab: st.tab, page: st.page, per_page: PER, search: st.search});
+      const data = await api('GET', `/api/entries?${params}`);
+      const total = data.total, start = (data.page - 1) * PER;
+
+      document.getElementById('count-bar').innerHTML =
+        `${total ? start + 1 : 0}–${Math.min(start + PER, total)} of ${total} entries`;
+
+      document.getElementById('cards').innerHTML = data.entries.length
+        ? data.entries.map(renderCard).join('')
+        : '<div class="text-center py-16 text-gray-400 text-sm">No entries found.</div>';
+
+      renderPag(total, data.page, PER);
+    }
+
+    function renderPag(total, page, per) {
+      const tp = Math.ceil(total / per);
+      const pag = document.getElementById('pag');
+      pag.innerHTML = '';
+      if (tp <= 1) return;
+
+      const mk = (label, p, active, disabled) => {
+        const b = document.createElement('button');
+        b.textContent = label; b.disabled = disabled;
+        b.className = `px-3 py-1 rounded text-xs border transition-colors ${active ? 'bg-gray-900 text-white border-gray-900'
+            : 'bg-white border-gray-200 text-gray-600 hover:border-gray-400 disabled:opacity-30'}`;
+        if (!disabled) b.onclick = () => {st.page = p; load(); window.scrollTo({top: 0, behavior: 'smooth'});};
+        return b;
+      };
+
+      pag.appendChild(mk('← Prev', page - 1, false, page <= 1));
+      const w = 2, s = Math.max(1, page - w), e = Math.min(tp, page + w);
+      if (s > 1) {pag.appendChild(mk('1', 1, false, false)); if (s > 2) {const d = document.createElement('span'); d.textContent = '…'; d.className = 'text-gray-400 text-xs px-1'; pag.appendChild(d);} }
+      for (let p = s; p <= e; p++) pag.appendChild(mk(p, p, p === page, false));
+      if (e < tp) {if (e < tp - 1) {const d = document.createElement('span'); d.textContent = '…'; d.className = 'text-gray-400 text-xs px-1'; pag.appendChild(d);} pag.appendChild(mk(tp, tp, false, false));}
+      pag.appendChild(mk('Next →', page + 1, false, page >= tp));
+
+      const info = document.createElement('span');
+      info.className = 'text-xs text-gray-400 ml-1';
+      info.textContent = `${page} / ${tp}`;
+      pag.appendChild(info);
+    }
+
+    // ── tabs & search ─────────────────────────────────────────────────────────────
+    document.querySelectorAll('.tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(b => {
+          b.classList.remove('bg-gray-900', 'text-white');
+          b.classList.add('text-gray-500', 'hover:bg-gray-100');
+        });
+        btn.classList.add('bg-gray-900', 'text-white');
+        btn.classList.remove('text-gray-500', 'hover:bg-gray-100');
+        st.tab = btn.dataset.tab; st.page = 1; load();
+      });
+    });
+
+    let searchTimer;
+    document.getElementById('search').addEventListener('input', e => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {st.search = e.target.value; st.page = 1; load();}, 300);
+    });
+
+    load();
+  </script>
+</body>
+
+</html>
